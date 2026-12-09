@@ -136,13 +136,21 @@ let releases actions =
   List.length (List.filter fn actions)
 
 let test05 =
-  let description = {text|An NA wins over the timeout of the last probe|text} in
+  let description = {text|An NA or NS wins over the timeout of the last probe|text} in
   Test.test ~title:"test05" ~description @@ fun () ->
   (* INCOMPLETE: the NA comes when the last multicast NS times out. *)
   let t = query (N.make 16) ~now:0 host in
   let fn t n = snd (tick t ~now:(n * s) `Tick) in
   let t = List.fold_left fn t [ 1; 2; 3 ] in
   let actions, t = tick t ~now:(4 * s) (na ~target:host ~tlla:host_mac) in
+  check (cancels actions = 0);
+  check (releases actions = 1);
+  check (N.lladdr t host = Some host_mac);
+  (* INCOMPLETE: the same with an NS of the neighbor, which gives its SLLA. *)
+  let t = query (N.make 16) ~now:0 host in
+  let t = List.fold_left fn t [ 1; 2; 3 ] in
+  let ns = { N.NS.target= me; slla= Some host_mac } in
+  let actions, t = tick t ~now:(4 * s) (`NS (host, me, ns)) in
   check (cancels actions = 0);
   check (releases actions = 1);
   check (N.lladdr t host = Some host_mac);

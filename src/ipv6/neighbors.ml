@@ -136,17 +136,18 @@ type action =
    and we can use the [List.cons]/[List.rev] pair rather than [List.rev_append]
    when aggregating all actions for all our entries. *)
 
-let na_about key = function
+let about key = function
   | `NA (_src, _dst, { NA.target; _ }) -> Ipaddr.V6.compare key target = 0
+  | `NS (src, _dst, _) -> Ipaddr.V6.compare key src = 0
   | _ -> false
 
 let transition ~mac key (state, is_router) now event =
   let open Neighbor in
-  let expired expire_at = expire_at <= now && not (na_about key event) in
+  let expired expire_at = expire_at <= now && not (about key event) in
   match (state, event) with
   (* 1. Timers: whatever the event, an entry whose deadline has passed
-     retransmits, expires or is dropped. An NA about this entry goes first to
-     the state machine (3.): the timer then runs at the next event. *)
+     retransmits, expires or is dropped. An NA or NS about this entry goes first
+     to the state machine (3.): the timer then runs at the next event. *)
   (* | INCOMPLETE | Retransmit timeout, | Retransmit NS    | INCOMPLETE
      |            | less than N         | Start retransmit |
      |            | retransmissions.    | timer            |
