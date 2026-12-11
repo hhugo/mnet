@@ -344,6 +344,21 @@ let connect_ip ?aaaa_timeout ?connect_delay ?connect_timeout t addrs =
   Miou.Condition.signal t.condition;
   state
 
+(* NOTE: if we are cancelled while waiting, nobody will take the connection: we
+   close it if we already have it, and [to_event] closes it otherwise (its
+   [try_return] fails). *)
+let await state =
+  match Miou.Computation.await state with
+  | value -> value
+  | exception exn ->
+      let bt = Printexc.get_raw_backtrace () in
+      if not (Miou.Computation.try_cancel state (exn, bt)) then
+        begin match Miou.Computation.peek state with
+        | Some (Ok (_, flow)) -> Mnet.TCP.close flow
+        | Some (Error _) | None -> ()
+        end;
+      Printexc.raise_with_backtrace exn bt
+
 let connect_ip : type k.
        ?aaaa_timeout:int64
     -> ?connect_delay:int64
@@ -354,7 +369,7 @@ let connect_ip : type k.
     -> ((Ipaddr.t * int) * k Mnet.TCP.flow, [> `Msg of string ]) result =
  fun ?aaaa_timeout ?connect_delay ?connect_timeout ~kind t ips ->
   let state = connect_ip ?aaaa_timeout ?connect_delay ?connect_timeout t ips in
-  match (Miou.Computation.await state, kind) with
+  match (await state, kind) with
   | (Ok _ as value), Mnet.TCP.Direct -> value
   | Ok (addr, flow), Mnet.TCP.Buffer { len; limit } ->
       Ok (addr, Mnet.TCP.unsafe_to_bufferize ~limit len flow)
@@ -392,7 +407,7 @@ let connect_host : type k.
     Queue.push (`Connect connect) t.queue;
     Miou.Condition.signal t.condition
   end;
-  match (Miou.Computation.await state, kind) with
+  match (await state, kind) with
   | (Ok _ as value), Mnet.TCP.Direct -> value
   | Ok (addr, flow), Mnet.TCP.Buffer { len; limit } ->
       Ok (addr, Mnet.TCP.unsafe_to_bufferize ~limit len flow)

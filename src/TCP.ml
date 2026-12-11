@@ -596,6 +596,11 @@ let connect : type k. kind:k kind -> state -> Ipaddr.t * int -> k flow =
     | Direct -> Direct
   in
   match Notify.await c with
+  | exception exn ->
+      (* NOTE: we were cancelled while waiting for the handshake and nobody
+         else knows this connection: we must close it. *)
+      close { state; flow; tags; kind };
+      raise exn
   | Ok () -> { state; flow; tags; kind }
   | Error `Eof ->
       Log.err (fun m ->
