@@ -43,3 +43,8 @@
  (name destinations)
  (modules destinations)
  (libraries test mnet.ipv6 ipaddr macaddr))
+
+(test
+ (name failover)
+ (modules failover)
+ (libraries test mnet.ipv6 ipaddr macaddr))

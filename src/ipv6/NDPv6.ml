@@ -500,8 +500,11 @@ let process t = function
       ({ t with queues }, pkts)
   | Cancel dst ->
       let queues = Ipaddr.V6.Map.remove dst t.queues in
+      (* RFC 4861 7.3.3: destinations which use this neighbour as their next
+         hop must do a next-hop determination again. *)
+      let dsts = Dsts.clean_old_routers [ dst ] t.dsts in
       (* TODO(dinosaure): Send an ICMPv6, Neighbor unreachable? *)
-      ({ t with queues }, [])
+      ({ t with queues; dsts }, [])
   | Packet { Neighbors.Packet.lladdr; dst; len; fn } ->
       let src = src t dst in
       let fn = fn ~src in

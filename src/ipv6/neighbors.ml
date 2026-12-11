@@ -113,10 +113,7 @@ module Neighbor = struct
     | Incomplete _ -> None
 
   let weight (_t : t) = 1
-
-  let is_reachable = function
-    | Reachable _ -> true
-    | _ -> false
+  let is_reachable = function Reachable _ -> true | _ -> false
 end
 
 module Neighbors = Lru.F.Make (Ipaddr.V6) (Neighbor)
@@ -194,7 +191,8 @@ let transition ~mac key (state, is_router) now event =
      |       | retransmissions.    |               |
    *)
   | Probe { lladdr; expire_at; sent_probes }, _ when expire_at <= now ->
-      if sent_probes >= 3 (* MAX_UNICAST_SOLICIT *) then (None, None)
+      if sent_probes >= 3 (* MAX_UNICAST_SOLICIT *) then
+        (None, Some (Cancel key))
       else begin
         let expire_at = now + _1s in
         let sent_probes = sent_probes + 1 in
