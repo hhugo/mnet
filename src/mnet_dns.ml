@@ -172,6 +172,8 @@ module Transport = struct
         Log.warn (fun m ->
             m "Impossible to initiate a TLS connection with %a: %s" pp_addr addr
               (Printexc.to_string exn));
+        (* NOTE: the TCP connection is ours and nobody else closes it. *)
+        Mnet.TCP.close flow;
         let fn = function
           | `Tls (_, ipaddr, port) ->
               not (Ipaddr.compare ipaddr (fst addr) = 0 && port = snd addr)
