@@ -39,6 +39,32 @@ let addresses t =
 
 let solicited_node_prefix = Ipaddr.V6.Prefix.of_string_exn "ff02::1:ff00:0/104"
 let _1s = 1_000_000_000
+let _2h = 2 * 60 * 60
+
+(* RFC 4862 5.5.3 (e): a valid lifetime can not be made shorter than 2 hours
+   (or than what remains) by an advertisement. *)
+let valid_lifetime ~remaining advertised =
+  match (advertised, remaining) with
+  | None, _ -> None
+  | Some adv, Some rem when adv > _2h || adv > rem -> advertised
+  | Some _, Some rem when rem <= _2h -> remaining
+  | Some adv, None when adv > _2h -> advertised
+  | Some _, _ -> Some _2h
+
+let refresh ~now (pfx : Prefixes.Pfx.t) state =
+  let deadline = Option.map (fun secs -> now + (secs * _1s)) in
+  let renew remaining =
+    let valid = valid_lifetime ~remaining pfx.valid_lifetime in
+    match pfx.preferred_lifetime with
+    | Some 0 -> Addr.Deprecated { expire_at= deadline valid }
+    | preferred ->
+        Addr.Preferred { expire_at= deadline preferred; valid_lifetime= valid }
+  in
+  match state with
+  | Addr.Tentative _ -> state
+  | Addr.Preferred { valid_lifetime; _ } -> renew valid_lifetime
+  | Addr.Deprecated { expire_at } ->
+      renew (Option.map (fun at -> Int.max 0 (at - now) / _1s) expire_at)
 
 let tick t ~now ~iid event =
   let pfxs =
@@ -68,21 +94,30 @@ let tick t ~now ~iid event =
         in
         match Addrs.iter_k fn t with exception Yes -> true | _ -> false
       in
-      if already_has_addr then (t, pkts)
-      else
-        let lifetime =
-          match pfx.preferred_lifetime with
-          | None -> None
-          | Some preferred -> Some { Addr.preferred; valid= pfx.valid_lifetime }
-        in
-        let state =
-          Addr.Tentative { lifetime; expire_at= now + _1s; dad_sent= 1 }
-        in
-        let dst = Ipaddr.V6.Prefix.network_address solicited_node_prefix addr in
-        let lladdr = Ipaddr.V6.multicast_to_mac dst in
-        let ns = { Neighbors.NS.target= addr; slla= None } in
-        let pkt = Neighbors.NS.encode_into ~lladdr ~dst ns in
-        (Addrs.add prefix state t, pkt :: pkts)
+      match Addrs.find prefix t with
+      | Some state ->
+          (* RFC 4862 5.5.3 (e): the advertisement of a prefix we already have
+             an address for resets the lifetimes of this address. *)
+          let state = refresh ~now pfx state in
+          (Addrs.add prefix state (Addrs.remove prefix t), pkts)
+      | None when already_has_addr -> (t, pkts)
+      | None ->
+          let lifetime =
+            match pfx.preferred_lifetime with
+            | None -> None
+            | Some preferred ->
+                Some { Addr.preferred; valid= pfx.valid_lifetime }
+          in
+          let state =
+            Addr.Tentative { lifetime; expire_at= now + _1s; dad_sent= 1 }
+          in
+          let dst =
+            Ipaddr.V6.Prefix.network_address solicited_node_prefix addr
+          in
+          let lladdr = Ipaddr.V6.multicast_to_mac dst in
+          let ns = { Neighbors.NS.target= addr; slla= None } in
+          let pkt = Neighbors.NS.encode_into ~lladdr ~dst ns in
+          (Addrs.add prefix state t, pkt :: pkts)
     end
   in
   let t, pkts = List.fold_left fn (t, []) pfxs in

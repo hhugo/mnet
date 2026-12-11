@@ -43,3 +43,8 @@
  (name destinations)
  (modules destinations)
  (libraries test mnet.ipv6 ipaddr macaddr))
+
+(test
+ (name slaac)
+ (modules slaac)
+ (libraries test mnet.ipv6 ipaddr macaddr))
