@@ -409,7 +409,7 @@ let addresses t = Addrs.addresses t.addrs
 let push addr pkts queues =
   match Ipaddr.V6.Map.find_opt addr queues with
   | Some pkts' -> Ipaddr.V6.Map.add addr (List.rev_append pkts pkts') queues
-  | None -> Ipaddr.V6.Map.add addr pkts queues
+  | None -> Ipaddr.V6.Map.add addr (List.rev pkts) queues
 
 type event =
   [ `Packet of int * Ipaddr.V6.t * Ipaddr.V6.t * SBstr.t
