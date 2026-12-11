@@ -95,6 +95,7 @@ type dhcp = {
     client: Dhcp_client.t
   ; outstanding: string option
   ; lease: lease option
+  ; expire_at: int option (* end of [lease], in nanoseconds *)
   ; phase: phase
 }
 
@@ -127,6 +128,13 @@ let renewal_delay l =
   in
   let secs = if secs <= 0 then default_lease else secs in
   secs * 1_000_000_000
+
+(* The end of the lease [l], obtained at [now]. *)
+let expiration ~now l =
+  match lease_time l with
+  | Some secs when Int32.to_int secs > 0 ->
+      Some (now + (Int32.to_int secs * 1_000_000_000))
+  | Some _ | None -> None
 
 let decline ~xid ~mac ~requested ~server =
   {
@@ -163,7 +171,13 @@ let discover ?xid ~requests ~options mac =
   let client, discover = Dhcp_client.create ~requests ~options xid mac in
   let frame = frame_of_pkt discover in
   let dhcp =
-    { client; outstanding= Some frame; lease= None; phase= Negotiating }
+    {
+      client
+    ; outstanding= Some frame
+    ; lease= None
+    ; expire_at= None
+    ; phase= Negotiating
+    }
   in
   let outs = [ Send frame ] in
   (dhcp, outs)
@@ -184,6 +198,7 @@ let handle_conflict ~now ~mac dhcp ip mac' =
         {
           dhcp with
           lease= None
+        ; expire_at= None
         ; outstanding= None
         ; phase= Backoff (now + decline_backoff)
         }
@@ -208,6 +223,7 @@ let handle_new_lease ~now ~mac config dhcp ack =
         {
           dhcp with
           lease= Some ack
+        ; expire_at= expiration ~now ack
         ; outstanding= None
         ; phase= Bound (now + renewal_delay ack)
         }
@@ -239,7 +255,10 @@ let handle_frame ~now ~mac config dhcp cs =
   | `New_lease (client, ack) ->
       handle_new_lease ~now ~mac config { dhcp with client } ack
 
-let handle_timeout ~mac config dhcp =
+let expired ~now dhcp =
+  match dhcp.expire_at with Some at -> at <= now | None -> false
+
+let handle_timeout ~now ~mac config dhcp =
   match dhcp.phase with
   | Bound _ ->
       begin match Dhcp_client.renew dhcp.client with
@@ -252,6 +271,14 @@ let handle_timeout ~mac config dhcp =
           (dhcp, outs)
       | `Noop -> (dhcp, [])
       end
+  | Negotiating when expired ~now dhcp ->
+      (* RFC 2131 4.4.5: the lease ended without an answer to our renewals, we
+         must not use its address anymore. *)
+      Log.warn (fun m -> m "the lease expired, re-acquiring a configuration");
+      let dhcp, outs =
+        discover ~requests:config.requests ~options:config.options mac
+      in
+      (dhcp, Revoke :: outs)
   | Negotiating ->
       begin match dhcp.outstanding with
       | Some frame -> (dhcp, [ Send frame ])
@@ -264,7 +291,7 @@ let handle_timeout ~mac config dhcp =
 let transition ~now ~mac config dhcp = function
   | Frame cs -> handle_frame ~now ~mac config dhcp cs
   | Conflict (ip, mac') -> handle_conflict ~now ~mac dhcp ip mac'
-  | Timeout -> handle_timeout ~mac config dhcp
+  | Timeout -> handle_timeout ~now ~mac config dhcp
 
 let perform t = function
   | Send frame -> Ethernet.write_frame t.eth frame
