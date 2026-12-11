@@ -8,20 +8,6 @@ module Packet = struct
 
   let guard err fn = if fn () then Ok () else Error err
 
-  let decode slice =
-    let ( let* ) = Result.bind in
-    let* () = guard `Invalid_UDP_packet @@ fun () -> SBstr.length slice >= 8 in
-    let len0 = SBstr.get_uint16_be slice 4 in
-    let len1 = len0 - 8 in
-    let* () =
-      guard `Invalid_UDP_packet @@ fun () ->
-      len0 >= 8 && len1 <= SBstr.length slice - 8
-    in
-    let src_port = SBstr.get_uint16_be slice 0 in
-    let dst_port = SBstr.get_uint16_be slice 2 in
-    let payload = SBstr.sub slice ~off:8 ~len:len1 in
-    Ok ({ src_port; dst_port; length= len1 }, payload)
-
   let checksum src dst length =
     match (src, dst) with
     | Ipaddr.V4 src, Ipaddr.V4 dst ->
@@ -42,6 +28,40 @@ module Packet = struct
         Bytes.unsafe_to_string pseudo_header
     | _ -> assert false
 
+  (* RFC 768: an IPv4 datagram may have no checksum (0). RFC 8200 8.1: an
+     IPv6 one must have one. *)
+  let verify ~src ~dst slice ~len =
+    match (SBstr.get_uint16_be slice 6, src) with
+    | 0, Ipaddr.V4 _ -> true
+    | 0, Ipaddr.V6 _ -> false
+    | _ ->
+        let pseudo_header = checksum src dst (len - 8) in
+        let sum =
+          Utcp.Checksum.feed_string 0 ~off:0
+            ~len:(String.length pseudo_header)
+            pseudo_header
+        in
+        let { Slice.buf; off; _ } = slice in
+        let cs = Cstruct.of_bigarray buf ~off ~len in
+        Utcp.Checksum.finally (Utcp.Checksum.feed_cstruct sum cs) = 0
+
+  let decode ~src ~dst slice =
+    let ( let* ) = Result.bind in
+    let* () = guard `Invalid_UDP_packet @@ fun () -> SBstr.length slice >= 8 in
+    let len0 = SBstr.get_uint16_be slice 4 in
+    let len1 = len0 - 8 in
+    let* () =
+      guard `Invalid_UDP_packet @@ fun () ->
+      len0 >= 8 && len1 <= SBstr.length slice - 8
+    in
+    let* () =
+      guard `Invalid_UDP_checksum @@ fun () -> verify ~src ~dst slice ~len:len0
+    in
+    let src_port = SBstr.get_uint16_be slice 0 in
+    let dst_port = SBstr.get_uint16_be slice 2 in
+    let payload = SBstr.sub slice ~off:8 ~len:len1 in
+    Ok ({ src_port; dst_port; length= len1 }, payload)
+
   let encode ~src ~dst { src_port; dst_port; length } ~off ~len payload =
     let buf = Bytes.make 8 '\000' in
     Bytes.set_uint16_be buf 0 src_port;
@@ -59,6 +79,8 @@ module Packet = struct
     let sum = Utcp.Checksum.feed_string sum ~off:0 ~len:8 str in
     let sum = Utcp.Checksum.feed_string sum ~off ~len payload in
     let chk = Utcp.Checksum.finally sum in
+    (* RFC 768: 0 means "no checksum" *)
+    let chk = if chk = 0 then 0xffff else chk in
     Bytes.set_uint16_be buf 6 chk;
     Bytes.unsafe_to_string buf
 
@@ -81,6 +103,7 @@ module Packet = struct
     let cs = Cstruct.of_bigarray ~off:8 ~len bstr in
     let sum = Utcp.Checksum.feed_cstruct sum cs in
     let chk = Utcp.Checksum.finally sum in
+    let chk = if chk = 0 then 0xffff else chk in
     Bstr.set_uint16_be bstr 6 chk
 end
 
@@ -177,6 +200,7 @@ let fill state ~peer ~pkt payload =
 
 let handler_ipv4 state (pkt, payload) =
   let peer = Ipaddr.V4 pkt.IPv4.src in
+  let dst = Ipaddr.V4 pkt.IPv4.dst in
   let slice =
     match payload with
     | IPv4.String str ->
@@ -185,14 +209,15 @@ let handler_ipv4 state (pkt, payload) =
         SBstr.make bstr
     | IPv4.Slice slice -> slice
   in
-  match Packet.decode slice with
+  match Packet.decode ~src:peer ~dst slice with
   | Ok (pkt, payload) -> fill state ~peer ~pkt payload
   | Error _ -> Log.err (fun m -> m "Invalid UDP packet, ignore it")
 
-let handler_ipv6 state src _dst (payload : Bstr.t) =
+let handler_ipv6 state src dst (payload : Bstr.t) =
   let peer = Ipaddr.V6 src in
+  let dst = Ipaddr.V6 dst in
   let slice = SBstr.make payload in
-  match Packet.decode slice with
+  match Packet.decode ~src:peer ~dst slice with
   | Ok (pkt, payload) -> fill state ~peer ~pkt payload
   | Error _ -> Log.err (fun m -> m "Invalid UDP packet, ignore it")
 
