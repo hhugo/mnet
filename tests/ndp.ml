@@ -79,8 +79,28 @@ let test01 =
   let _, pkts = NDPv6.tick t ~now (`NS (host, me, ns)) in
   check (nas pkts = [ (host_mac, host, true) ])
 
+let test02 =
+  let description =
+    {text|An NA for another address is not a duplicate of ours|text}
+  in
+  Test.test ~title:"test02" ~description @@ fun () ->
+  let t = make () in
+  (* our link-local address is still tentative *)
+  let t, _ =
+    NDPv6.tick t ~now:(s / 2) (na ~src:host ~dst:host ~tlla:host_mac)
+  in
+  let t, _ = NDPv6.tick t ~now:(2 * s) `Tick in
+  let me = NDPv6.src t router in
+  check (Ipaddr.V6.compare me Ipaddr.V6.unspecified <> 0);
+  (* an NA for our address is one *)
+  let t = make () in
+  let t, _ = NDPv6.tick t ~now:(s / 2) (na ~src:me ~dst:me ~tlla:host_mac) in
+  let t, _ = NDPv6.tick t ~now:(2 * s) `Tick in
+  let me = NDPv6.src t router in
+  check (Ipaddr.V6.compare me Ipaddr.V6.unspecified = 0)
+
 let () =
-  let tests = [ test00; test01 ] in
+  let tests = [ test00; test01; test02 ] in
   let ({ Test.directory } as runner) =
     Test.runner (Filename.concat (Sys.getcwd ()) "_tests")
   in

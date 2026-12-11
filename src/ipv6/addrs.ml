@@ -89,7 +89,7 @@ let tick t ~now ~iid event =
   match event with
   | `NA (_src, _dst, { Neighbors.NA.target; _ }) ->
       let fn prefix state t =
-        if Ipaddr.V6.Prefix.mem target prefix then
+        if Ipaddr.V6.(compare (Prefix.address prefix) target) = 0 then
           match state with
           | Addr.Tentative _ -> t
           | state -> Addrs.add prefix state t
