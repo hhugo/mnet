@@ -106,6 +106,11 @@ type 'k kind =
   | Direct : direct kind
 
 val buffer : ?limit:int option -> int -> buffer kind
+(** [buffer ?limit len] is the kind of flows with an internal buffer of [len]
+    bytes which can grow up to [limit] bytes (by default, [0x10000]). What is
+    received between two reads (up to 65535 bytes) is kept into this buffer: a
+    read fails if it does not fit into [limit]. *)
+
 val direct : direct kind
 
 type daemon

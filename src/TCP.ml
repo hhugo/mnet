@@ -606,8 +606,13 @@ let connect : type k. kind:k kind -> state -> Ipaddr.t * int -> k flow =
           m ~tags "%a error established connection: %s" Utcp.pp_flow flow msg);
       raise Connection_refused
 
-let unsafe_to_bufferize ?(limit = Some 0x2000) len =
+(* NOTE: a read gives everything received since the last one, up to 65535 bytes
+   ([Utcp.Params.so_rcvbuf]), and what the user did not ask for is kept into the
+   ring-buffer: it must be able to grow up to this size. *)
+let default_limit = Some 0x10000
+
+let unsafe_to_bufferize ?(limit = default_limit) len =
   cast (Buffer { len; limit })
 
-let buffer ?(limit = Some 0x2000) len = Buffer { len; limit }
+let buffer ?(limit = default_limit) len = Buffer { len; limit }
 let direct : direct kind = Direct
